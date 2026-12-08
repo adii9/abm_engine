@@ -14,6 +14,31 @@ The engine resolves a robust State Management pattern via Pydantic mapping acros
    - The **Intel Analyst** uses the same tools to harvest a highly specific, non-obvious trigger event from the last 90 days.
 3. **Content Crew**: Synthesizes the decision-makers and trigger events to output an Engagement Plan, a Value Gift, and an Outreach Email (strictly restricted to <100 words dynamically via a Function-Based Guardrail).
 
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    A[company name + icp.yaml] --> Q[Qualification Crew<br/>Account Scout]
+    Q -->|QualificationResult<br/>icp_fit, reason| R{router}
+    R -->|icp_fit = false| X[handle_rejection<br/>stop: no further LLM spend]
+    R -->|icp_fit = true| RC[Research Crew<br/>People Mapper → Intel Analyst]
+    RC -->|buying committee<br/>+ trigger event| C[Content Crew<br/>Strategic Copywriter]
+    C -->|ContentResult| G{guardrail<br/>email ≤ 100 words}
+    G -->|fail: retry with feedback| C
+    G -->|pass| O[engagement plan · value gift · outreach email]
+    S[(ABMState<br/>persisted to SQLite)] -.- Q & RC & C
+```
+
+## 🧭 Design decisions
+
+- **A Flow of small crews, not one big crew.** Each stage has a narrow role, its own tools and a typed output. That keeps prompts short, makes failures easy to locate, and lets each stage be changed or re-run on its own.
+- **Fail fast before the expensive steps.** The router ends the run as soon as an account fails the ICP check, so research and copywriting never run on accounts that would be rejected anyway. Most accounts are cut at this cheapest step.
+- **Typed hand-offs between stages.** Qualification and content outputs are Pydantic models (`QualificationResult`, `ContentResult`), so the next stage reads fields, not free text. The flow still falls back to `json_dict` and then raw text, so a model that ignores the schema degrades instead of crashing.
+- **Grounding over invention.** The research agents must search and scrape (Serper, website scraping) for real names and recent events instead of producing plausible job titles. This was the main fix for hallucinated contacts.
+- **Deterministic guardrail on the output.** The 100-word email limit is checked in code, not left to the prompt. A failing draft goes back to the agent with the word count as feedback.
+- **Cost visibility.** Token usage (prompt, completion, requests) is added up across all crews into the flow state for every account, so cost per qualified account can be measured.
+- **Model-agnostic.** It runs on Gemini or OpenAI by changing the environment variable alone.
+
 ### 💾 State Persistence
 The workflow state is automatically persisted locally between executions using CrewAI's `@persist()` SQLite framework. You can inspect previous logic traces and generated outputs by exploring the generated database at: `~/Library/Application Support/abm_engine/flow_states.db` (on macOS).
 
